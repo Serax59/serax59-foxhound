@@ -85,6 +85,9 @@ fn build() -> [u8; 32] {
             // the other way.
             "VICTORY_LOOPS_WAVE",
             "VICTORY_LDS_FIRST_INIT",
+            "VICTORY_WAVE_FOLDED",
+            "VICTORY_WAVE_FOLDED_ONLY",
+            "VICTORY_WAVE_FOLDED_SKIP",
         ] {
             bytes.extend_from_slice(name.as_bytes());
             bytes.push(b'=');
