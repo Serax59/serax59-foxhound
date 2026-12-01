@@ -5016,6 +5016,9 @@ impl State {
             };
             #[cfg(feature = "diagnostics")]
             list.note_op(|| self.op_text(format!("draw {count}x{instances}"), false));
+            if count == 3 && instances == 1 {
+                self.record_fg_camera(list);
+            }
             let frontend = if count == 3 && instances == 1 { self.native_frontend_viewport() } else { None };
             if let Some(viewport) = frontend {
                 viewports(list, &[viewport]);
@@ -5064,6 +5067,27 @@ impl State {
     /// geometry stage rectangle pipelines get (`HostPipeline::rects`).
     fn completes_rects(&self) -> bool {
         crate::pipeline::host_pipeline(self.pipeline as This).is_some_and(|p| p.rects)
+    }
+
+    /// The camera of the title's velocity pass (1.0.2.1, known by both its
+    /// shaders), for the depth FSR 3 frame generation is given
+    /// (`crate::streamline::fg_depth`). From SlaktarnVI
+    /// (`State::record_framegen_camera`, GPL-3.0-or-later).
+    fn record_fg_camera(&self, list: &HostList) {
+        if !crate::streamline::fg_depth::wanted() {
+            return;
+        }
+        let Some(pipeline) = crate::pipeline::host_pipeline(self.pipeline as This) else { return };
+        if !pipeline.stages.iter().any(|s| s.shader.hash == "4adcfeaa24ae6450")
+            || !pipeline.stages.iter().any(|s| s.shader.hash == "9ab96b7a002d6ac8")
+        {
+            return;
+        }
+        let Some(Root::Table(table)) = self.roots_ref(false).get(1) else { return };
+        let Some(handle) = table.checked_add(8 * 4) else { return };
+        let Some(View::Constant(address, size)) = crate::descriptor::view(handle) else { return };
+        let Some(viewport) = self.viewports.first() else { return };
+        crate::streamline::fg_camera::record(list, address, size, [viewport.Width, viewport.Height]);
     }
 
     /// With a 1440p output (`VICTORY_NATIVE_1440P=1`, set by the runner when

@@ -297,6 +297,8 @@ struct Live {
     refused: Option<([u32; 2], [u32; 2])>,
     /// The generation rectangle (`VICTORY_FG_RECT`; the whole back buffer by default).
     bars: super::fg_rect::Bars,
+    /// The depth given in place of the title's (`super::fg_depth`).
+    before: super::fg_depth::Before,
 }
 
 // SAFETY: FidelityFX contexts, used under the lock by one thread at a time.
@@ -455,7 +457,7 @@ pub(crate) fn swap_chain(
             return None;
         }
     };
-    *live() = Some(Live { swap_chain_context: context, swap_chain: swap_chain.as_raw(), framegen: None, frame_id: 0, refused: None, bars: super::fg_rect::Bars::new() });
+    *live() = Some(Live { swap_chain_context: context, swap_chain: swap_chain.as_raw(), framegen: None, frame_id: 0, refused: None, bars: super::fg_rect::Bars::new(), before: Default::default() });
     SWAP_CHAIN.store(true, Release);
     // The colour without the interface is copied in front of the title's interface composite, as for DLSS
     // Frame Generation (`VICTORY_FRAMEGEN_HUDLESS=0`: not).
@@ -631,6 +633,9 @@ pub(crate) fn before_present(
         // SAFETY: live textures.
         let (depth_desc, motion_desc) = unsafe { (inputs.depth.0.GetDesc(), inputs.motion.0.GetDesc()) };
         live.bars.note(size, [depth_desc.Width as u32, depth_desc.Height], [motion_desc.Width as u32, motion_desc.Height]);
+        // What stands still, as far as it was a frame ago (`super::fg_depth`).
+        let given = live.before.record(device, list, inputs);
+        let depth = given.as_ref().map_or(depth, |t| Resource::texture(t, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 as u32));
         let mut prepare = PrepareV2 {
             header: Header::new(DISPATCH_PREPARE_V2),
             frame_id,

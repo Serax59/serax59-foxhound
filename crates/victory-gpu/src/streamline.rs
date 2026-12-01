@@ -190,6 +190,8 @@ macro_rules! once {
     }};
 }
 
+pub(crate) mod fg_camera;
+pub(crate) mod fg_depth;
 pub(crate) mod fg_rect;
 pub(crate) mod fsr;
 
@@ -2085,6 +2087,7 @@ pub(crate) fn line(frames: f64) {
         tracing::info!(
             "FSR 3 frame generation: {on} presents with it on ({hudless} with the colour without the interface), {off} off, {failed} prepare dispatches failed"
         );
+        fg_depth::line();
     }
     let Some(plan) = PLAN.get() else { return };
     let [done, failed, forwarded, on, off, shown] =
