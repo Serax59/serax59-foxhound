@@ -41,13 +41,6 @@ impl Slots {
         }
     }
 
-    /// Whether it is there.
-    fn has(&self, slot: u32) -> bool {
-        self.0.get(slot as usize / 64).is_some_and(|bits| {
-            bits.load(std::sync::atomic::Ordering::Acquire) & 1 << (slot % 64) != 0
-        })
-    }
-
     /// Whether it was there.
     fn remove(&self, slot: u32) -> bool {
         use std::sync::atomic::Ordering::{AcqRel, Acquire};
@@ -4556,11 +4549,8 @@ impl HostHeap {
                 self.made.set(index, 0);
                 self.make_null(index);
                 let _ = self.note_buffer_inner(index, None, false, batch);
-            } else if for_draw || self.buffers.has(index) {
+            } else if for_draw {
                 // Left for later and stale since: out of the sets and the stride table.
-                // A buffer view never made leaves its stride and address there, which
-                // shaders that pick the slot by index read: out with the write that
-                // clears it.
                 let _ = self.note_buffer_inner(index, None, false, batch);
             }
             return None;
@@ -4678,11 +4668,10 @@ impl HostHeap {
         Some(view)
     }
 
-    /// Whether slot `index` was made from no record and holds no buffer view's
-    /// stride and address: what [`HostHeap::mirror`] would find before it did
-    /// nothing for one that holds no view.
+    /// Whether slot `index` was made from no record: what [`HostHeap::mirror`]
+    /// would find before it did nothing for one that holds no view.
     pub(crate) fn shows_none(&self, index: u32) -> bool {
-        self.made.get(index).unwrap_or(0) == 0 && !self.buffers.has(index)
+        self.made.get(index).unwrap_or(0) == 0
     }
 
     /// Slot `index` is made from record `key` and stays so (0: not). Under
@@ -4697,23 +4686,6 @@ impl HostHeap {
     #[cfg(test)]
     pub(crate) fn made(&self, index: u32) -> bool {
         self.made.get(index).is_some_and(|key| key != 0)
-    }
-
-    /// The stride and kind word and the title address a shader that picks
-    /// slot `index` by a computed index finds (tests).
-    #[cfg(test)]
-    pub(crate) fn view_metadata(&self, index: u32) -> (u32, u64) {
-        let (_, _, data) = self.strides.as_ref().expect("view heap metadata");
-        let address =
-            victory_shader::emit::SLOT_VIEW_ADDRESSES_OFFSET as usize + index as usize * 8;
-        // SAFETY: both fields of a slot are inside the mapping; the address
-        // field is aligned.
-        unsafe {
-            (
-                (*data as *const u32).add(index as usize).read_volatile(),
-                AtomicU64::from_ptr((*data as *mut u8).add(address).cast()).load(Ordering::Relaxed),
-            )
-        }
     }
 
     /// Whether host slot `index` shows `buffer`; `None` if it shows no
