@@ -823,6 +823,22 @@ fn working(on: bool) -> bool {
     since != 0
 }
 
+/// The process's memory in bytes: in physical memory, and committed
+/// (private bytes).
+pub(crate) fn process_memory() -> (u64, u64) {
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let mut c = PROCESS_MEMORY_COUNTERS {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: our own process and a sized structure.
+    unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) };
+    (c.WorkingSetSize as u64, c.PagefileUsage as u64)
+}
+
 /// [`WORKING`] as of now: microseconds worked so far.
 fn worked() -> u64 {
     let since = WORKING[1].load(Ordering::Relaxed);
@@ -4810,7 +4826,6 @@ pub(crate) mod awake;
 mod card_steps;
 #[cfg(feature = "diagnostics")]
 pub(crate) mod indirects;
-#[cfg(feature = "diagnostics")]
 mod panel;
 mod place;
 mod send;
@@ -10984,7 +10999,6 @@ struct Presenter {
     /// resizes; and whether presents still ask for it (a refused one turns it off).
     tearing: bool,
     presents_tearing: bool,
-    #[cfg(feature = "diagnostics")]
     panel: panel::Panel,
 }
 
@@ -11072,7 +11086,6 @@ impl Meter {
     }
 
     /// Whether the next frame counted makes the frame-rate line.
-    #[cfg(feature = "diagnostics")]
     fn line_due(&self) -> bool {
         self.since.elapsed() >= std::time::Duration::from_secs(1)
     }
@@ -11816,7 +11829,6 @@ impl Host {
             } else {
                 crate::popwatch::take(&self.device, list, texture)
             };
-            #[cfg(feature = "diagnostics")]
             p.panel.draw(self, copy, &back, (width, height), format);
             #[cfg(not(feature = "diagnostics"))]
             let _ = frame;
@@ -11898,7 +11910,6 @@ impl Host {
                 crate::streamline::present_ends(presenting);
             }
             showing.next("the frame meter");
-            #[cfg(feature = "diagnostics")]
             p.panel.frame(p.meter.line_due());
             p.meter.frame(p.hwnd);
             showing.end();
@@ -12000,7 +12011,6 @@ impl Host {
                 composer: None,
                 tearing,
                 presents_tearing: tearing,
-                #[cfg(feature = "diagnostics")]
                 panel: panel::Panel::new(),
             })
         }
