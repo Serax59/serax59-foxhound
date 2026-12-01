@@ -20,6 +20,7 @@ Own commits:
 | `dcc8429a` | the XMA decoder thread runs above the helpers and joins MMCSS "Pro Audio" (`VICTORY_XMA_PRIORITY`) | sound crackled when frames dropped |
 | `2a0e24a0` | port of tikD1337 `5b6d24c7` (as in trustno1-coder/VIctory-NVIDIA main): copies of textures the title streamed out go first; their slots show the neutral texture and are served first when the memory comes back (`VICTORY_SWEEP_UNMAPPED=0`, `VICTORY_GONE_NEUTRAL=0`: as before) | texture queue at "no room, new textures wait" |
 | `d03358df` | ...but only while the card is near the texture queue's line | with room on the card, cars and people streamed out and back in flickered (slots shown after their upload +43 %) |
+| `adcec1a6` | the numbers' panel in every build, not only diagnostics ones: F3, or `VICTORY_PANEL=1` to start with it (as Slaktarn700/SlaktarnVI `9a713d2e`) | frame rate, RAM and video memory on the picture, also in full screen |
 
 Cherry-picks, authors kept: `13a55f3d` BC7 dictionary fix, `92926252` wave64 folding (`VICTORY_WAVE_FOLDED=1`),
 `a1aafb3d` exact folded form first (`VICTORY_FOLD_APPROXIMATE=1`) from Nixitov/Riptide; `564219ae` XDAT FSSM records;
@@ -35,6 +36,7 @@ this tree does not have.
 and these extra switches:
 
 ```
+VICTORY_PANEL=1
 VICTORY_DLSS_PRESET=K
 VICTORY_POOL_PACK=1
 VICTORY_STORE_BESIDE=0
@@ -70,6 +72,13 @@ VICTORY_LEAVE_OUT=02384a60fda6f2d0,731a39171b568298,51e19585b4753814,aaabcd7a8ec
 Upstream's known issues stand (its README): no ray tracing at a playable rate, the two shadow programs that do not
 translate (`a1bf269d5b19f025`, `b8f3f7979d6bbc50`), dark screens in the world, the water's surface. VIctory-NVIDIA's
 render-target aliasing (`VICTORY_ALIAS_TARGETS`) was not taken: it is off there for block artifacts.
+
+With frame generation, the followed car's rear is painted on the road behind it in generated frames when driving
+fast (likely the judder seen low on the screen here; not verified). Slaktarn700/SlaktarnVI describes the cause (the generator's
+disocclusion test at 15 to 20 real frames a second) and mends it by the depth it gives the generator
+(`framegen/depth.rs`, with the title's camera from its velocity pass): not ported here, its frame generation is
+another implementation than this tree's `streamline/fsr.rs`. Its keyboard and mouse play with the F1 settings menu
+is not here either.
 
 ## Tools
 
