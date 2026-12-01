@@ -1,5 +1,9 @@
 # foxhound
 
+> **Branch `foxhound-serax`:** foxhound `main` plus fixes measured on an RTX 3080 10 GB (texture stand-ins, sound
+> thread, streamed-out textures, ports from other forks). What changed, the settings used and the figures:
+> [docs/serax-fork.md](docs/serax-fork.md). Everything below is upstream's README.
+
 A fork of an open-source compatibility layer (see *Credits*) that runs an Xbox Series title
 natively on Windows from files **you** supply. foxhound is tuned for **NVIDIA RTX** GPUs: DLSS Super Resolution and
 DLSS Frame Generation in place of the title's own upscaling, the Series X profile at a native 2560x1440, and fewer
