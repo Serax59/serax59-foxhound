@@ -21,8 +21,10 @@ Own commits:
 | `2a0e24a0` | port of tikD1337 `5b6d24c7` (as in trustno1-coder/VIctory-NVIDIA main): copies of textures the title streamed out go first; their slots show the neutral texture and are served first when the memory comes back (`VICTORY_SWEEP_UNMAPPED=0`, `VICTORY_GONE_NEUTRAL=0`: as before) | texture queue at "no room, new textures wait" |
 | `d03358df` | ...but only while the card is near the texture queue's line | with room on the card, cars and people streamed out and back in flickered (slots shown after their upload +43 %) |
 | `adcec1a6` | the numbers' panel in every build, not only diagnostics ones: F3, or `VICTORY_PANEL=1` to start with it (as Slaktarn700/SlaktarnVI `9a713d2e`) | frame rate, RAM and video memory on the picture, also in full screen |
+| `6543b77f` | FSR 3 frame generation is given, for what stands still, the depth of a frame ago where that was farther (`VICTORY_FG_DEPTH_BEFORE=0`: the title's depth as it is); port of Slaktarn700/SlaktarnVI `framegen/depth.rs` and `camera.rs` (the title's camera from its velocity pass) to this tree's `streamline/fsr.rs` | the followed car's rear was painted on the road in generated frames at 15 to 20 real frames a second. One session: 155 of 156 presents given it, the camera found for every one; driving, 47 % of the points sampled stand still and 45 % were moved back; standing, none. The picture itself: judged by eye only |
 
-Cherry-picks, authors kept: `13a55f3d` BC7 dictionary fix, `92926252` wave64 folding (`VICTORY_WAVE_FOLDED=1`),
+Cherry-picks, authors kept: `9f72b8e6` Zettrox's controller-hold patch for the Z-ROX trainer's menu (below), adapted;
+`13a55f3d` BC7 dictionary fix, `92926252` wave64 folding (`VICTORY_WAVE_FOLDED=1`),
 `a1aafb3d` exact folded form first (`VICTORY_FOLD_APPROXIMATE=1`) from Nixitov/Riptide; `564219ae` XDAT FSSM records;
 `61fdff92`, `b0d9c8ab`, `216c1823`, `180968d4`, `2ee54e67` submission work by Grein; `2235b646` empty-EXEC guards;
 `ff2d9306` drop reasons and the card's memory by holder in release logs; `5148794e` reflections stand-in (white
@@ -73,12 +75,17 @@ Upstream's known issues stand (its README): no ray tracing at a playable rate, t
 translate (`a1bf269d5b19f025`, `b8f3f7979d6bbc50`), dark screens in the world, the water's surface. VIctory-NVIDIA's
 render-target aliasing (`VICTORY_ALIAS_TARGETS`) was not taken: it is off there for block artifacts.
 
-With frame generation, the followed car's rear is painted on the road behind it in generated frames when driving
-fast (likely the judder seen low on the screen here; not verified). Slaktarn700/SlaktarnVI describes the cause (the generator's
-disocclusion test at 15 to 20 real frames a second) and mends it by the depth it gives the generator
-(`framegen/depth.rs`, with the title's camera from its velocity pass): not ported here, its frame generation is
-another implementation than this tree's `streamline/fsr.rs`. Its keyboard and mouse play with the F1 settings menu
-is not here either.
+Slaktarn700/SlaktarnVI's keyboard and mouse play with its F1 settings menu is not here. The pad's pictures on the
+screen are the title's own (Xbox ones, also with a DualSense).
+
+## The Z-ROX trainer's menu (not in this repository)
+
+Z-ROX is a trainer for title 1.0.2.1 by Zettrox (GPL-3.0): its `Z-ROX.exe` writes the
+trainer into the running game's memory; the menu opens with F4, or RB + D-pad left. `9f72b8e6` is its patch for this
+layer: while the menu is open its buttons (D-pad, A, B, LB, RB) are held back from the title. On this PC it is built
+from its sources and started some 30 s after the game's window is there; one session: `Z-ROX is in the game`, then
+`pad: the host shares the controller with the menu` in the play log. It wants a `mods` folder beside the game for
+what it saves.
 
 ## Tools
 
