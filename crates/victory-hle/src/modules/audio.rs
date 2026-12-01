@@ -682,6 +682,95 @@ fn dump_input(index: u32, context: Context) {
     let _ = std::fs::write(dir.join(format!("{n:02}-{index}.xma")), input.unwrap_or_default());
 }
 
+/// The calling thread's registration with Windows' multimedia scheduler
+/// (MMCSS) as a "Pro Audio" task, given back when dropped.
+#[cfg(windows)]
+struct Mmcss {
+    task: *mut c_void,
+    revert: unsafe extern "system" fn(*mut c_void) -> i32,
+}
+
+#[cfg(windows)]
+impl Mmcss {
+    /// Registers the decoder's thread, unless `VICTORY_XMA_MMCSS=0` (on
+    /// otherwise). At the helpers' level ([`wake_decoder`]) the decoder still
+    /// waits for its turn behind their ten-odd busy threads: a capture of a
+    /// player's run (8 cores) heard whole 10 ms periods of silence when the
+    /// frame rate dropped, with no decode error. Registered, the scheduler
+    /// runs it ahead of them, as it runs Windows' own audio engine, and keeps
+    /// a share of each period for the other threads. avrt.dll is loaded here
+    /// (from System32 alone, and kept) rather than linked; where it or the
+    /// call fails, the decoder runs at its own priority as before, said once.
+    fn join() -> Option<Mmcss> {
+        use windows_sys::Win32::System::LibraryLoader::{
+            GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+        };
+        type Export = unsafe extern "system" fn() -> isize;
+        type Set = unsafe extern "system" fn(*const u16, *mut u32) -> *mut c_void;
+        type Revert = unsafe extern "system" fn(*mut c_void) -> i32;
+        if std::env::var_os("VICTORY_XMA_MMCSS").is_some_and(|v| v == "0") {
+            tracing::info!("XMA decoder: not registered with MMCSS (VICTORY_XMA_MMCSS=0)");
+            return None;
+        }
+        // SAFETY: a system DLL by name, searched in System32 only.
+        let avrt = unsafe {
+            LoadLibraryExW(
+                windows_sys::w!("avrt.dll"),
+                std::ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_SYSTEM32,
+            )
+        };
+        let export = |name: &std::ffi::CStr| {
+            // SAFETY: a loaded module and a NUL-terminated name.
+            (!avrt.is_null())
+                .then(|| unsafe { GetProcAddress(avrt, name.as_ptr().cast()) })
+                .flatten()
+        };
+        let joined = match (
+            export(c"AvSetMmThreadCharacteristicsW"),
+            export(c"AvRevertMmThreadCharacteristics"),
+        ) {
+            // SAFETY: avrt.dll's two exports, of these documented signatures; the
+            // task index is 0 for a first registration; the task is this thread's.
+            (Some(set), Some(revert)) => unsafe {
+                let set = std::mem::transmute::<Export, Set>(set);
+                let revert = std::mem::transmute::<Export, Revert>(revert);
+                let mut index = 0u32;
+                let task = set(windows_sys::w!("Pro Audio"), &mut index);
+                // Lazily: a guard made for a null task would give it back when dropped.
+                (!task.is_null()).then(|| (Mmcss { task, revert }, index))
+            },
+            _ => None,
+        };
+        // Read at once: the failing call's error.
+        let error = std::io::Error::last_os_error();
+        match joined {
+            Some((joined, index)) => {
+                tracing::info!(
+                    index,
+                    "XMA decoder: registered with MMCSS as \"Pro Audio\" (VICTORY_XMA_MMCSS)"
+                );
+                Some(joined)
+            }
+            None => {
+                tracing::warn!(
+                    %error,
+                    "XMA decoder: not registered with MMCSS; it runs at VICTORY_XMA_PRIORITY"
+                );
+                None
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Mmcss {
+    fn drop(&mut self) {
+        // SAFETY: the task this thread was given, given back once.
+        unsafe { (self.revert)(self.task) };
+    }
+}
+
 /// Starts the decoding thread on the first enabled voice, and has it fill
 /// rings now: a voice just enabled or read from.
 fn wake_decoder() {
@@ -691,6 +780,19 @@ fn wake_decoder() {
             std::thread::Builder::new()
                 .name("victory XMA decoder".into())
                 .spawn(|| {
+                    // The decoder ahead of our busy helpers (they run above normal): at the normal
+                    // priority it waited behind them when the frame rate dropped, and whole periods of
+                    // sound went silent (VICTORY_XMA_PRIORITY, -2 to 2, 2 by default; with MMCSS below).
+                    #[cfg(windows)]
+                    {
+                        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
+                        let p = std::env::var("VICTORY_XMA_PRIORITY").ok().and_then(|v| v.trim().parse::<i32>().ok()).map_or(2, |p| p.clamp(-2, 2));
+                        // SAFETY: this thread's own priority.
+                        unsafe { SetThreadPriority(GetCurrentThread(), p) };
+                    }
+                    // Kept for as long as the thread runs.
+                    #[cfg(windows)]
+                    let _mmcss = Mmcss::join();
                     loop {
                         xma().pump();
                         // A 256-byte output block lasts 2.7 ms at 48 kHz mono.
