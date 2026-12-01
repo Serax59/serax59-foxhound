@@ -21,6 +21,9 @@ const LONGEST: Duration = Duration::from_secs(180);
 /// As the runs count one that takes long.
 const SLOW_MS: f64 = 1000.0;
 
+/// How a worker ended by Ctrl+C or by closing its window reads in an exit status (STATUS_CONTROL_C_EXIT).
+const INTERRUPTED: &str = "0xc000013a";
+
 fn folder() -> Result<PathBuf> {
     let cfg = victory_core::Config::load()?;
     Ok(cfg.cache_subdir("shaders")?.with_file_name("pipelines"))
@@ -47,7 +50,10 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
         }
     }
     let bad = std::fs::read_to_string(&bad_file).unwrap_or_default();
-    let bad: HashSet<&str> = bad.lines().filter_map(|l| l.split(' ').next()).collect();
+    // A process ended by Ctrl+C or by closing the window (STATUS_CONTROL_C_EXIT) says nothing about its pipeline:
+    // such lines are not bad ones, and the pipeline is made again (2026-12-01: 10 marked so, their draws dropped).
+    let bad: HashSet<&str> =
+        bad.lines().filter(|l| !l.contains(INTERRUPTED)).filter_map(|l| l.split(' ').next()).collect();
     let early = std::fs::read_to_string(dir.join("early-pipelines.txt")).unwrap_or_default();
     let early: HashSet<&str> = early.lines().collect();
     // Those earlier runs drew with first, the others in no order (by key).
@@ -97,6 +103,8 @@ pub fn run(jobs: Option<usize>, limit: Option<usize>, again: bool, used: bool, t
                         });
                         rest = &rest[made.min(rest.len())..];
                         match (ended, rest.split_first()) {
+                            // Interrupted, not refused: stop here, the pipeline stays to make.
+                            (Some(why), Some(_)) if why.contains(INTERRUPTED) => break,
                             (Some(why), Some((&n, after))) => {
                                 // The one it was at.
                                 println!("pipeline {n} {}: {why}", keys[n]);
