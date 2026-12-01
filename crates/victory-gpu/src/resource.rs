@@ -2416,7 +2416,12 @@ pub(crate) fn let_go_idle() {
     // 4.4 GB at most, three quarters held by nothing and idle 30 s and more,
     // while the sweep let go older copies still mapped and 9,224 of those were
     // made and uploaded again). A part of the table at each look.
-    if sweep_unmapped_on() {
+    // Only while the card is near its line (`most` set): with room, letting
+    // them go every 6 s made models the title streams out and back in
+    // (cars, people passing) be made and uploaded again, shown neutral
+    // meanwhile: they flickered (RTX 3080, 2026-12-01: +43 % slots shown
+    // after their upload, +71 % made at once).
+    if sweep_unmapped_on() && most != u64::MAX {
         const PART: usize = 8192;
         static FROM: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let (mut looked, mut next) = (0, 0);
@@ -2693,9 +2698,9 @@ pub(crate) static STREAMED_OUT: [std::sync::atomic::AtomicU64; 2] = [const { std
 #[cfg(windows)]
 const STREAMED_OUT_IDLE_MS: u64 = 6_000;
 
-/// Whether [`let_go_idle`] lets go of copies of streamed-out textures first,
-/// whatever the card's use (`VICTORY_SWEEP_UNMAPPED=0`: not, as before: by age
-/// alone and only past the line).
+/// Whether [`let_go_idle`] lets go of copies of streamed-out textures first
+/// while the card is near its line (`VICTORY_SWEEP_UNMAPPED=0`: not, as
+/// before: by age alone and only past the line).
 #[cfg(windows)]
 fn sweep_unmapped_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
