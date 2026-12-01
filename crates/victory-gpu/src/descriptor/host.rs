@@ -483,6 +483,14 @@ fn neutral() -> Option<&'static ID3D12Resource> {
         .as_ref()
 }
 
+/// Whether a 2D texture slot with no texture made shows [`neutral`] instead of a null view
+/// (`VICTORY_NEUTRAL_STAND_IN`, on unless `0`). A null view reads (0, 0, 0, 0): YCoCg and BC5
+/// materials turn it green (whole cars), albedos black, while a texture waits for room on the card.
+fn neutral_stand_in() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_NEUTRAL_STAND_IN").is_none_or(|v| v != "0"))
+}
+
 /// Makes the descriptor of [`neutral`] for a slot of `view` at `at`, if the
 /// view is a 2D texture's or an array's; else a null one of its kind.
 fn neutral_for(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<ID3D12Resource> {
@@ -3503,14 +3511,24 @@ impl HostHeap {
         if key == 0 {
             return;
         }
-        match view_at(key as u32, (key >> 32) as u32) {
-            Some(view) => null_for(&view, self.at(index)),
-            None => null_view(self.at(index)),
-        }
+        // A 2D texture's slot shows the neutral stand-in (0.5 grey), not a null view: a null view reads
+        // (0, 0, 0, 0), which a YCoCg or BC5 material turns green (whole cars) and an albedo turns black
+        // while the texture waits for room on the card (after VIctory-NVIDIA c9c53541).
+        let kept = match view_at(key as u32, (key >> 32) as u32) {
+            Some(view) if neutral_stand_in() => neutral_for(&view, self.at(index)),
+            Some(view) => {
+                null_for(&view, self.at(index));
+                None
+            }
+            None => {
+                null_view(self.at(index));
+                None
+            }
+        };
         self.put(index);
         self.clear_twin(index);
         self.write_stride(index, 0);
-        self.keep(index, None);
+        self.keep(index, kept);
     }
 
     /// The slots [`HostHeap::note_buffer`] found stale for slot `index`, with
@@ -3900,13 +3918,19 @@ impl HostHeap {
 
     fn make_at_inner(&self, index: u32, view: &View) -> Option<ID3D12Resource> {
         let kept = make_twinned(view, self.at(index), self.twin(index));
-        if kept.is_none() {
+        // Not made yet: the neutral stand-in, as in `unmake`.
+        let stand_in = if kept.is_some() {
+            None
+        } else if neutral_stand_in() {
+            neutral_for(view, self.at(index))
+        } else {
             null_for(view, self.at(index));
-        }
+            None
+        };
         self.put(index);
         self.twin_made(index, kept.is_some() && twinned(view));
         self.write_stride(index, if kept.is_some() { view_stride_word(view) } else { 0 });
-        self.replace_kept(index, kept.flatten())
+        self.replace_kept(index, kept.flatten().or(stand_in))
     }
 
     /// Makes slot `index` (a dynamic one) the view the record `words` names,
@@ -4653,14 +4677,20 @@ impl HostHeap {
             } else {
                 make_twinned(&view, self.at(index), self.twin(index))
             };
-            if kept.is_none() && !self.sampler {
+            // Not made yet: the neutral stand-in, as in `unmake`.
+            let stand_in = if kept.is_some() || self.sampler {
+                None
+            } else if neutral_stand_in() {
+                neutral_for(&view, self.at(index))
+            } else {
                 null_for(&view, self.at(index));
-            }
+                None
+            };
             if kept.is_some() || !self.sampler {
                 self.put(index);
             }
             self.twin_made(index, kept.is_some() && twinned(&view));
-            self.keep(index, kept.flatten());
+            self.keep(index, kept.flatten().or(stand_in));
             self.quick_is(index, if later { 0 } else { key });
             drop(held);
             self.unmake_stale(index, stale);
