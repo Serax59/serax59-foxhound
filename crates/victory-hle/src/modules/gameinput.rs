@@ -618,12 +618,16 @@ impl Hub {
     /// Reads the host once; device callbacks run on the calling thread.
     fn poll(&self) {
         let c = controls();
-        let (pads, keys, mouse) = {
+        let (mut pads, keys, mouse) = {
             let mut source = lock(&self.source);
             let pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
             (pads, source.keys(), source.mouse(&c))
         };
-        let events = self.state().poll(&self.devices, self.one_pad, pads, keys, &mouse, &c);
+        let held = menu_share::exchange(pads.iter().flatten().fold(0, |all, p| all | p.buttons));
+        for pad in pads.iter_mut().flatten() {
+            pad.buttons &= !held;
+        }
+        let events = self.state().poll(&self.devices, self.one_pad, pads, keys, &mouse, &c, held);
         self.deliver(events);
     }
 
@@ -671,11 +675,18 @@ impl State {
         keys: Vec<KeyState>,
         mouse: &Mouse,
         c: &Controls,
+        held: u32,
     ) -> Vec<Event> {
         let now = now();
         let mut events = std::mem::take(&mut self.pending);
+        // (The buttons a mod menu holds back are not the keyboard's pad's either.)
+        let fallback_pad = || {
+            let mut pad = fallback_with(&keys, mouse, c);
+            pad.buttons &= !held;
+            pad
+        };
         if one_pad {
-            let pad = pads.into_iter().flatten().fold(fallback_with(&keys, mouse, c), merged);
+            let pad = pads.into_iter().flatten().fold(fallback_pad(), merged);
             self.update(devices, FALLBACK, Some(Value::Pad(pad)), now, &mut events);
             self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
             return events;
@@ -684,7 +695,7 @@ impl State {
         for (slot, pad) in pads.into_iter().enumerate() {
             self.update(devices, slot, pad.map(Value::Pad), now, &mut events);
         }
-        let fallback = (!any_pad).then(|| Value::Pad(fallback_with(&keys, mouse, c)));
+        let fallback = (!any_pad).then(|| Value::Pad(fallback_pad()));
         self.update(devices, FALLBACK, fallback, now, &mut events);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
         events
@@ -733,6 +744,78 @@ impl State {
                     .map(|r| r.event(index, now, current, previous)),
             );
         }
+    }
+}
+
+/// A page shared with a mod menu running inside the title (the Z-ROX trainer): we publish the
+/// host pads' buttons there, and while the menu says it is open, its buttons (D-pad, A, B, LB,
+/// RB) are held back from the title, so they drive the menu and not the game. The menu writes a
+/// heartbeat; one that stops (the menu gone) ends the hold within a second. Without such a menu
+/// the page is only written. (Zettrox's cgbj-controller-hold.patch, GPL-3.0-or-later.)
+mod menu_share {
+    use super::{A, B, DOWN, LEFT, LEFT_SHOULDER, RIGHT, RIGHT_SHOULDER, UP};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{LazyLock, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// "ZROX" in the address, 64 KiB aligned; the menu looks for the page here.
+    pub const ADDRESS: usize = 0x5A52_4F58_0000;
+    const MAGIC: u32 = 0x5A52_4F58;
+    const MENU_BUTTONS: u32 = UP | DOWN | LEFT | RIGHT | A | B | LEFT_SHOULDER | RIGHT_SHOULDER;
+
+    #[repr(C)]
+    struct Page {
+        magic: AtomicU32,
+        version: AtomicU32,
+        /// The host pads' buttons (GameInput bits), before any hold.
+        buttons: AtomicU32,
+        /// Written by the menu: 1 while it is open.
+        menu_open: AtomicU32,
+        /// Written by the menu: changes while it runs.
+        heartbeat: AtomicU32,
+    }
+
+    static PAGE: LazyLock<Option<&'static Page>> = LazyLock::new(map);
+    static BEAT: Mutex<(u32, Option<Instant>)> = Mutex::new((0, None));
+
+    #[cfg(windows)]
+    fn map() -> Option<&'static Page> {
+        use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc};
+        // SAFETY: a fresh committed page at a fixed address, or null if it is taken.
+        let at = unsafe { VirtualAlloc(ADDRESS as *const _, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) };
+        if at as usize != ADDRESS {
+            tracing::info!("menu share page not mapped (address taken)");
+            return None;
+        }
+        // SAFETY: committed, zeroed, ours for the process' life; only atomics live there.
+        let page = unsafe { &*(at as *const Page) };
+        page.version.store(1, Ordering::Relaxed);
+        page.magic.store(MAGIC, Ordering::Release);
+        Some(page)
+    }
+
+    #[cfg(not(windows))]
+    fn map() -> Option<&'static Page> {
+        None
+    }
+
+    /// Publishes the host pads' `buttons`; returns the buttons to hold back from the title.
+    pub fn exchange(buttons: u32) -> u32 {
+        let Some(page) = *PAGE else { return 0 };
+        page.buttons.store(buttons, Ordering::Release);
+        if page.menu_open.load(Ordering::Acquire) != 1 {
+            return 0;
+        }
+        let beat = page.heartbeat.load(Ordering::Acquire);
+        let mut last = BEAT.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        if last.0 != beat || last.1.is_none() {
+            *last = (beat, Some(now));
+        }
+        if last.1.is_some_and(|t| now.duration_since(t) > Duration::from_secs(1)) {
+            return 0;
+        }
+        MENU_BUTTONS
     }
 }
 
